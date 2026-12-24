@@ -1,0 +1,354 @@
+local _, S = ...
+local VISIBLE, HEIGHT = 5, 27
+S.LIST_WIDTH, S.LIST_HEIGHT = 472, 59 + HEIGHT * VISIBLE
+local PADDING, SCROLL_SPACE = 6, 16
+local MARKET_X, MARKET_WIDTH, BOUGHT_X = 299, 64, 369
+local TABLE_WIDTH = S.LIST_WIDTH - 2 * PADDING
+local list, input, addButton, remove, scrollbar, empty, hint, boughtHeader, lurePrice, minimum
+local cells, offset, selected, loading = {}, 0
+
+local function tooltip(widget, text)
+    widget:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(text)
+        GameTooltip:Show()
+    end)
+    widget:SetScript("OnLeave", function() GameTooltip:Hide() end)
+end
+
+local function inputBox(parent, x, y, width)
+    local box = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
+    box:SetSize(width, 22)
+    box:SetPoint("TOPLEFT", x, y)
+    box:SetAutoFocus(false)
+    box:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+    box:SetScript("OnEscapePressed", function(self)
+        self:SetText(self.saved or "")
+        self:ClearFocus()
+    end)
+    return box
+end
+
+local function setValue(box, text)
+    if not box:HasFocus() then
+        box.saved = text
+        box:SetText(text)
+        box:SetCursorPosition(0)
+    end
+end
+
+function S.DrawRows()
+    local rows, busy = SniperDB.items, S.scan.pending ~= nil or S.scan.post ~= nil
+    -- The pass advances before the delay; the query only exists after it.
+    local active = S.ActiveRow()
+    local maximum = math.max(0, #rows - VISIBLE)
+    offset = math.min(offset, maximum)
+    scrollbar:SetMinMaxValues(0, math.max(1, maximum))
+    scrollbar:SetValue(offset)
+    scrollbar:SetShown(maximum > 0)
+    local width = TABLE_WIDTH - (maximum > 0 and SCROLL_SPACE or 0)
+    if list.rowWidth ~= width then
+        list.rowWidth = width
+        boughtHeader:SetWidth(width - BOUGHT_X)
+        for _, cell in ipairs(cells) do
+            cell:SetWidth(width)
+            cell.bought:SetWidth(width - BOUGHT_X)
+        end
+    end
+    empty:SetShown(#rows == 0)
+    lurePrice:SetEnabled(not busy)
+    setValue(lurePrice, S.Money(SniperDB.lurePrice))
+    minimum:SetEnabled(not busy)
+    setValue(minimum, SniperDB.minQty and tostring(SniperDB.minQty) or "")
+    input:SetEnabled(not busy)
+    addButton:SetEnabled(not busy)
+    remove:SetEnabled(selected ~= nil and not busy)
+    for i, cell in ipairs(cells) do
+        local row = rows[offset + i]
+        cell.row = row
+        cell:SetShown(row ~= nil)
+        cell.scanning:SetShown(row ~= nil and row == active)
+        if row then
+            local stats = S.session[row.id]
+            cell.check:SetChecked(row.enabled)
+            cell.check:SetEnabled(not busy)
+            cell.icon:SetTexture(row.icon)
+            cell.name:SetText(row.name)
+            cell.market:SetText(S.Money(S.scan.prices[row.id]))
+            cell.price:SetEnabled(not busy)
+            cell.limit:SetEnabled(not busy)
+            setValue(cell.price, S.Money(row.price))
+            setValue(cell.limit, row.limit and tostring(row.limit) or "")
+            cell.limit:SetTextColor(1, row.limit == 0 and 0.4 or 1, row.limit == 0 and 0.4 or 1)
+            local price = stats and S.Average(stats.spent, stats.bought)
+            cell.bought:SetText(price and (stats.bought .. " @ " .. S.Money(price)) or "0")
+        end
+    end
+end
+
+local function clearFocus()
+    input:ClearFocus()
+    lurePrice:ClearFocus()
+    minimum:ClearFocus()
+    for _, cell in ipairs(cells) do
+        cell.price:ClearFocus()
+        cell.limit:ClearFocus()
+    end
+end
+S.ClearFocus = clearFocus
+
+-- Only commit complete recipes. An outstanding Add lookup belongs to the old list.
+function S.ReplaceWatches(rows)
+    if #rows == 0 or S.scan.pending or S.scan.post then return end
+    if not S.panel or not S.panel:IsVisible() then S.Show() end
+    if not S.panel or not S.panel:IsVisible() then return end
+    clearFocus()
+    selected, loading, offset = nil, nil, 0
+    input:SetText("")
+    SniperDB.items = rows
+    S.scan.prices = {}
+    S.Stop()
+    S.panel:Raise()
+end
+
+local function scroll(value)
+    value = math.max(0, math.min(value, #SniperDB.items - VISIBLE))
+    if value == offset then return end
+    clearFocus()
+    offset = value
+    S.DrawRows()
+end
+
+local function focus(index, field)
+    if not SniperDB.items[index] or S.scan.pending or S.scan.post then return end
+    if index <= offset then scroll(index - 1)
+    elseif index > offset + VISIBLE then scroll(index - VISIBLE) end
+    cells[index - offset][field]:SetFocus()
+end
+
+function S.CreateSettings(parent, y, width, height, gap)
+    local function field(column, label, tip, commit)
+        local x = column * (width + gap)
+        S.Label(parent, label, x, y - math.floor((height - 17) / 2), 68, "CENTER")
+        local box = inputBox(parent, x + 78, y - math.floor((height - 22) / 2), width - 78)
+        box:SetTextInsets(0, 6, 0, 0)
+        box:SetJustifyH("RIGHT")
+        box:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
+        box:SetScript("OnEditFocusLost", function(self)
+            self:HighlightText(0, 0)
+            commit(self:GetText())
+            S.DrawRows()
+        end)
+        tooltip(box, tip)
+        return box
+    end
+
+    lurePrice = field(1, "Lure Price", "Listing price for all lures, e.g. 4g 50s. Blank: use the highlighted row's Max Price.", function(text)
+        local value, err = S.Price(text)
+        if err then S.Notify(err) else S.SetLurePrice(value) end
+    end)
+    minimum = field(2, "Min Qty", "Minimum available at or below Max Price across all watches. Blank or 0: any.", function(text)
+        local value, err = S.Quantity(text)
+        if err then S.Notify("Min Qty must be a whole number, or blank for any quantity.")
+        else S.SetMinimum(value ~= 0 and value or nil) end
+    end)
+end
+
+local function edit(cell, index, key, x, width, parse, tip)
+    local box = inputBox(cell, x, -2, width)
+    box:SetJustifyH("RIGHT")
+    -- InputBoxTemplate extends the left cap by 5, but the right cap is flush.
+    box:SetTextInsets(0, 6, 0, 0)
+    box:SetScript("OnEditFocusGained", function(self)
+        selected = cell.row
+        self:HighlightText()
+        S.DrawRows()
+    end)
+    box:SetScript("OnEditFocusLost", function(self)
+        self:HighlightText(0, 0)
+        local value, err = parse(self:GetText())
+        local row = cell.row
+        if err then S.Notify(err) end
+        if not err and row and not S.scan.pending and not S.scan.post and value ~= row[key] then
+            row[key] = value
+            if key == "price" and not value then row.enabled = false end
+            S.Changed(row)
+        else
+            setValue(self, self.saved or "")
+        end
+    end)
+    box:SetScript("OnTabPressed", function(self)
+        self:ClearFocus()
+        local back = IsShiftKeyDown()
+        local nextRow = offset + index
+        if key == "limit" and not back then nextRow = nextRow + 1 end
+        if key == "price" and back then nextRow = nextRow - 1 end
+        focus(nextRow, key == "price" and "limit" or "price")
+    end)
+    tooltip(box, tip)
+    return box
+end
+
+local function add(id)
+    if S.scan.pending or S.scan.post then return end
+    if not id or id < 1 or id > 2147483647 then S.Notify("Enter an item ID or item link."); return end
+    clearFocus()
+    loading = nil
+    local rows = SniperDB.items
+    local index
+    for i, row in ipairs(rows) do
+        if row.id == id then
+            index = i
+            S.Notify("Already in watchlist.")
+            break
+        end
+    end
+    if not index then
+        local name, _, _, _, _, _, _, _, _, icon = C_Item.GetItemInfo(id)
+        if not name then
+            loading = id
+            C_Item.RequestLoadItemDataByID(id)
+            S.Notify("Loading item #" .. id .. "…")
+            C_Timer.After(8, function()
+                if loading == id then loading = nil; S.Notify("Item not found. Check the ID.") end
+            end)
+            return
+        end
+        index = #rows + 1
+        rows[index] = { id = id, name = name, icon = icon, enabled = false }
+    end
+    selected = rows[index]
+    input:SetText("")
+    S.DrawRows()
+    focus(index, "price")
+end
+
+function S.ItemLoaded(id, success)
+    if not loading or loading ~= id then return end
+    loading = nil
+    if not success or not C_Item.GetItemInfo(id) then S.Notify("Item not found. Check the ID."); return end
+    add(id)
+end
+
+local function drop()
+    local kind, id = GetCursorInfo()
+    if kind == "item" and not S.scan.pending and not S.scan.post then
+        ClearCursor()
+        add(id)
+        return true
+    end
+end
+
+local function submit()
+    local text = input:GetText()
+    add(tonumber(text:match("item:(%d+)") or text:match("^%s*(%d+)%s*$")))
+end
+
+local function insertLink(link)
+    if input:HasFocus() and link and link:find("item:", 1, true) then input:SetText(link) end
+end
+
+local function makeRow(i)
+    local cell = CreateFrame("Button", nil, list)
+    cells[i] = cell
+    cell:SetPoint("TOPLEFT", 0, -(i - 1) * HEIGHT)
+    cell:SetHeight(HEIGHT)
+    cell.scanning = cell:CreateTexture(nil, "BACKGROUND")
+    cell.scanning:SetAllPoints()
+    cell.scanning:SetColorTexture(1, 0.78, 0.15, 0.14)
+    cell:SetScript("OnReceiveDrag", drop)
+    cell:SetScript("OnClick", function()
+        if drop() then return end
+        clearFocus()
+        selected = cell.row
+        S.DrawRows()
+    end)
+    cell:SetScript("OnEnter", function(self)
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetItemByID(self.row.id)
+        local market = self.market:GetText()
+        if market and market ~= "" then GameTooltip:AddLine("Price: " .. market, 1, 0.82, 0) end
+        local bought = self.bought:GetText()
+        if bought ~= "0" then GameTooltip:AddLine("Bought: " .. bought, 1, 0.82, 0) end
+        GameTooltip:Show()
+    end)
+    cell:SetScript("OnLeave", function() GameTooltip:Hide() end)
+    cell.check = CreateFrame("CheckButton", nil, cell, "UICheckButtonTemplate")
+    cell.check:SetPoint("LEFT", -2, 0)
+    cell.check:SetSize(26, 26)
+    cell.check:SetScript("OnClick", function(self)
+        local checked = self:GetChecked() and true or false
+        clearFocus()
+        local row = cell.row
+        if not row.price and checked then
+            self:SetChecked(false)
+            cell.price:SetFocus()
+            S.Notify("Set a max price before enabling.")
+            return
+        end
+        row.enabled = checked
+        S.Changed(row)
+    end)
+    cell.icon = cell:CreateTexture(nil, "ARTWORK")
+    cell.icon:SetSize(21, 21)
+    cell.icon:SetPoint("LEFT", 25, 0)
+    cell.name = S.Label(cell, "", 50, -5, 108, "LEFT")
+    cell.price = edit(cell, i, "price", 166, 65, S.Price, "Max per item: 4g 50s 50c, 4.505g or 4.5s")
+    cell.limit = edit(cell, i, "limit", 244, 49, S.Quantity, "Remaining quantity. Blank: unlimited. 0: paused.")
+    cell.market = S.Label(cell, "", MARKET_X, -5, MARKET_WIDTH, "RIGHT", "GameFontHighlightSmall")
+    cell.bought = S.Label(cell, "", BOUGHT_X, -5, TABLE_WIDTH - BOUGHT_X, "RIGHT", "GameFontHighlightSmall")
+end
+
+function S.CreateList(panel)
+    local group = CreateFrame("Frame", nil, panel, "BackdropTemplate")
+    group:SetPoint("TOPLEFT", 0, 0)
+    group:SetSize(S.LIST_WIDTH, S.LIST_HEIGHT)
+    group:SetBackdrop({ edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 12 })
+    group:SetBackdropBorderColor(0.72, 0.66, 0.52)
+
+    list = CreateFrame("Frame", nil, group)
+    list:SetPoint("TOPLEFT", PADDING, -53)
+    list:SetSize(TABLE_WIDTH, HEIGHT * VISIBLE)
+    list:EnableMouse(true)
+    list:EnableMouseWheel(true)
+    list:SetScript("OnMouseWheel", function(_, delta) scroll(offset - delta) end)
+    list:SetScript("OnReceiveDrag", drop)
+    list:SetScript("OnMouseDown", drop)
+    S.Label(list, "Item", 25, 20, 120, "LEFT")
+    S.Label(list, "Max Price", 160, 20, 71, "RIGHT")
+    S.Label(list, "Max Qty", 234, 20, 59, "RIGHT")
+    S.Label(list, "Price", MARKET_X, 20, MARKET_WIDTH, "RIGHT")
+    boughtHeader = S.Label(list, "Bought", BOUGHT_X, 20, TABLE_WIDTH - BOUGHT_X, "RIGHT")
+    empty = S.Label(list, "Drop an item here, or enter an ID or link above.", 0, -55, TABLE_WIDTH, "CENTER", "GameFontHighlight")
+    scrollbar = CreateFrame("Slider", nil, list)
+    scrollbar:SetPoint("TOPRIGHT", 0, 0)
+    scrollbar:SetSize(14, HEIGHT * VISIBLE)
+    scrollbar:SetOrientation("VERTICAL")
+    scrollbar:SetValueStep(1)
+    scrollbar:SetObeyStepOnDrag(true)
+    scrollbar:SetThumbTexture("Interface\\Buttons\\UI-ScrollBar-Knob")
+    scrollbar:GetThumbTexture():SetSize(18, 28)
+    scrollbar:SetScript("OnValueChanged", function(_, value) scroll(math.floor(value + 0.5)) end)
+    for i = 1, VISIBLE do makeRow(i) end
+    input = inputBox(group, 13, -7, 285)
+    hint = S.Label(input, "Item ID, Shift-click link, or drop", 4, -3, 270, "LEFT", "GameFontDisableSmall")
+    input:SetScript("OnTextChanged", function(self) hint:SetShown(self:GetText() == "") end)
+    input:SetScript("OnEnterPressed", submit)
+    input:SetScript("OnReceiveDrag", drop)
+    input:HookScript("OnMouseDown", drop)
+    if ChatFrameUtil and ChatFrameUtil.InsertLink then hooksecurefunc(ChatFrameUtil, "InsertLink", insertLink) end
+    if ChatEdit_InsertLink then hooksecurefunc("ChatEdit_InsertLink", insertLink) end
+    addButton = S.Button(group, "Add", 308, -6, 66, submit)
+    remove = S.Button(group, "Remove", 379, -6, 87, function()
+        clearFocus()
+        for i, row in ipairs(SniperDB.items) do
+            if row == selected then
+                selected, row.enabled = nil, false
+                table.remove(SniperDB.items, i)
+                S.Changed(row)
+                return
+            end
+        end
+    end)
+    panel:HookScript("OnHide", function() loading = nil; clearFocus() end)
+end

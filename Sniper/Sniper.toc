@@ -1,0 +1,17 @@
+## Interface: 16001
+## Title: Sniper
+## Notes: Watch Auction House prices and buy a match with one click.
+## Version: 0.1.0
+## Category-enUS: Auctions
+## SavedVariablesPerCharacter: SniperDB
+## OptionalDeps: Auctionator
+## IconTexture: Interface\Icons\Ability_Hunter_SniperShot
+
+Model.lua
+Attempts.lua
+Scanner.lua
+Lure.lua
+Watchlist.lua
+Panel.lua
+Professions.lua
+Core.lua

@@ -1,0 +1,7 @@
+<Bindings>
+    <Binding name="SNIPER_BUY" header="SNIPER">
+        if SniperBuyButton and SniperBuyButton:IsVisible() and SniperBuyButton:IsEnabled() and not GetCurrentKeyBoardFocus() then
+            SniperBuyButton:Click()
+        end
+    </Binding>
+</Bindings>
