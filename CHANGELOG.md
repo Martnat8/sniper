@@ -1,0 +1,10 @@
+# Changelog
+
+## [Unreleased]
+
+- Adopt GitHub Actions validation and automated release workflow (`release.yml`), version sync tooling (`VERSION`, `scripts/`), and changelog enforcement.
+
+## [0.1.0] - 2026-12-27
+
+- Initial WoW Forever Auction House watchlist and one-click/keybind deal-buying addon with slippage protection, `Max Qty` and `Min Qty` controls, Professions pricing and one-click **Snipe** import, and **Plant Lure** support.
+- Player-focused CurseForge README, clearer in-game tooltips, and transparent 3D logo (`assets/logo.png`).

@@ -9,9 +9,24 @@ Install Nix with flakes and direnv, then run `direnv allow` in the repository ro
 Run syntax checks, unit tests, and packaging from the project root:
 
 ```sh
+node --test scripts/*.test.mjs
+node scripts/check-version.mjs
 luac -p Sniper/*.lua tests/*.lua
 lua tests/run.lua
-zip -r Sniper.zip Sniper
+actionlint
+shellcheck scripts/check-changelog.sh .githooks/pre-commit
+```
+
+To enable the optional staged-changelog pre-commit hook locally:
+
+```sh
+git config --local core.hooksPath .githooks
+```
+
+To cut a release on `main` (creates commit `[release] VERSION` and annotated tag `vVERSION` locally without pushing):
+
+```sh
+node scripts/release.mjs <prod|dev> [patch|minor|major]
 ```
 
 The test suite loads the manifest and key binding against mocked Forever frames, timers, recipes, and auction APIs.

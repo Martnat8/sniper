@@ -11,7 +11,16 @@
         let pkgs = import nixpkgs { inherit system; };
         in {
           default = pkgs.mkShell {
-            packages = with pkgs; [ lua5_1 git bashInteractive zip unzip ];
+            packages = with pkgs; [
+              nodejs_22
+              lua5_1
+              git
+              bashInteractive
+              zip
+              unzip
+              actionlint
+              shellcheck
+            ];
           };
         });
     };
