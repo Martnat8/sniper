@@ -1,6 +1,6 @@
 local _, S = ...
 local scan = S.scan
-local panel, found, errorLabel, buy, glow, auto, manual
+local panel, found, errorLabel, buy, glow, auto, manual, showBuyTip, showAutoTip
 local MARGIN, GAP = 9, 8
 local BUY_HEIGHT, SCAN_HEIGHT = 64, 31
 local MATCH_HEIGHT, ERROR_LINE = 48, 17
@@ -31,6 +31,30 @@ function S.Button(parent, text, x, y, width, action)
     button:SetText(text)
     button:SetScript("OnClick", action)
     return button
+end
+
+function S.Tooltip(widget, title, body, extra, r, g, b)
+    local function show(self)
+        local heading, text, note, nr, ng, nb = title, body, extra, r, g, b
+        if type(title) == "function" then heading, text, note, nr, ng, nb = title(self) end
+        if not heading then return end
+        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+        GameTooltip:SetText(heading)
+        if text then GameTooltip:AddLine(text, 1, 1, 1, true) end
+        if note then GameTooltip:AddLine(note, nr or 1, ng or 0.82, nb or 0, true) end
+        GameTooltip:Show()
+    end
+    widget:HookScript("OnEnter", function(self) self.hovering = true; show(self) end)
+    widget:HookScript("OnLeave", function(self) self.hovering = false; GameTooltip:Hide() end)
+    return show
+end
+
+function S.LabelTooltip(parent, label, title, body)
+    local hit = CreateFrame("Frame", nil, parent)
+    hit:SetAllPoints(label)
+    hit:EnableMouse(true)
+    S.Tooltip(hit, title, body)
+    return hit
 end
 
 function S.Notify(message)
@@ -89,11 +113,12 @@ function S.Render(errorMessage)
     errorLabel:SetHeight(text ~= "" and ERROR_LINE or MATCH_HEIGHT)
     errorLabel:SetText(err and err.message or "")
     buy:SetEnabled(ready)
-    buy:EnableMouse(ready)
     auto:SetText((scan.auto or scan.recheck) and "Stop" or "Auto Scan")
     glow:SetShown(ready)
     auto:SetEnabled(not scan.pending and not scan.post)
     manual:SetEnabled(not scan.pending and not scan.post and not scan.auto and not scan.pass)
+    if buy.hovering then showBuyTip(buy) end
+    if auto.hovering then showAutoTip(auto) end
     S.RefreshLure()
     S.DrawRows()
     animate()
@@ -136,8 +161,15 @@ local function makeBuy(content)
     glow:SetTextureSliceMode(Enum.UITextureSliceMode.Stretched)
     glow:SetVertexColor(1, 0.44, 0.05)
     glow:SetBlendMode("ADD")
+    buy:SetMotionScriptsWhileDisabled(true)
+    showBuyTip = S.Tooltip(buy, function(self)
+        if self:IsEnabled() then
+            return "Click to Buy", "Buys the shown match (or press your Sniper keybind). Cancels automatically if the price jumps above Max Price."
+        end
+        return "Buy Current Match", "Lights up when a scan finds a deal at or below your Max Price. You can also bind a key under Key Bindings > Sniper."
+    end)
     -- Accept a refreshed price or quantity, never a different watch or auction.
-    buy:HookScript("OnMouseDown", function(self) self.pressed = scan.match end)
+    buy:HookScript("OnMouseDown", function(self) if self:IsEnabled() then self.pressed = scan.match end end)
     buy:SetScript("OnClick", function(self)
         local pressed = self.pressed
         self.pressed = nil
@@ -195,6 +227,13 @@ local function create()
     end)
     auto:SetHeight(SCAN_HEIGHT)
     manual:SetHeight(SCAN_HEIGHT)
+    auto:SetMotionScriptsWhileDisabled(true)
+    manual:SetMotionScriptsWhileDisabled(true)
+    showAutoTip = S.Tooltip(auto, function()
+        if scan.auto or scan.recheck then return "Stop Scanning", "Stop the active scan." end
+        return "Auto Scan", "Continuously scan enabled items and refresh matches. Never buys automatically."
+    end)
+    S.Tooltip(manual, "Manual Scan", "Run a single scan pass across your enabled items.")
     panel:SetScript("OnUpdate", animate)
 end
 

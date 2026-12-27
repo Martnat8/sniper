@@ -139,8 +139,9 @@ UIParent = CreateFrame("Frame")
 AuctionHouseFrame = CreateFrame("Frame")
 AuctionHouseFrame:SetFrameStrata("HIGH")
 UIErrorsFrame = { AddMessage = function(_, msg) M.notice = msg end }
-GameTooltip = { SetOwner = noop, AddLine = noop, Show = noop, Hide = noop,
-    SetText = function(_, text) M.tooltip = text end }
+GameTooltip = { SetOwner = noop, Show = noop, Hide = noop,
+    SetText = function(_, text) M.tooltip, M.tooltipLines = text, {} end,
+    AddLine = function(_, text) M.tooltipLines = M.tooltipLines or {}; table.insert(M.tooltipLines, text) end }
 ChatFrameUtil = { InsertLink = noop }
 C_Timer = { After = function(delay, fn) table.insert(M.timers, { at = M.now + delay, fn = fn }) end }
 C_Item = { RequestLoadItemDataByID = noop, GetItemInfo = function(id)

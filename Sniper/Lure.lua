@@ -76,7 +76,7 @@ local function getTarget(queued)
     if queued and price ~= queued.price then
         return nil, "Lure target changed. Nothing posted.", "target_changed"
     end
-    if not price then return nil, "Plant a lure while an item is highlighted.", "no_target" end
+    if not price then return nil, "Start scanning to queue the highlighted item.", "no_target" end
     if not AH.SupportsCopperValues() and price % 100 ~= 0 then
         return nil, "This Auction House requires a whole-silver lure price.", "silver_required"
     end
@@ -90,15 +90,18 @@ local function showTip()
     elseif scan.readyLure then
         local lure = scan.readyLure
         GameTooltip:SetText("Post 1x " .. lure.row.name .. " @ " .. S.Money(lure.price))
-        GameTooltip:AddLine("Right-click to cancel and resume scanning.", 1, 1, 1, true)
+        GameTooltip:AddLine("Left-click to list this item from your bags. Right-click to cancel and resume scanning.", 1, 1, 1, true)
     elseif scan.queuedLure then
         local lure = scan.queuedLure
         GameTooltip:SetText("Queued 1x " .. lure.row.name .. " @ " .. S.Money(lure.price))
+        GameTooltip:AddLine("Waiting for the current scan to finish before preparing the auction.", 1, 1, 1, true)
     elseif target then
         GameTooltip:SetText("Plant 1x " .. target.row.name .. " @ " .. S.Money(target.price))
-        GameTooltip:AddLine("Uses your Auction House duration and charges the usual deposit.", 1, 1, 1, true)
+        GameTooltip:AddLine("Sells 1 item from your bags at a low price to bait undercutters. You'll confirm before posting; uses your normal AH duration and deposit.", 1, 1, 1, true)
     else
-        GameTooltip:SetText(reason)
+        GameTooltip:SetText("Plant Lure")
+        GameTooltip:AddLine("Sells 1 item from your bags at a low price to bait undercutters.", 1, 1, 1, true)
+        GameTooltip:AddLine(reason, 1, 0.82, 0, true)
     end
     GameTooltip:Show()
 end

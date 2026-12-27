@@ -7,15 +7,6 @@ local TABLE_WIDTH = S.LIST_WIDTH - 2 * PADDING
 local list, input, addButton, remove, scrollbar, empty, hint, boughtHeader, lurePrice, minimum
 local cells, offset, selected, loading = {}, 0
 
-local function tooltip(widget, text)
-    widget:SetScript("OnEnter", function(self)
-        GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
-        GameTooltip:SetText(text)
-        GameTooltip:Show()
-    end)
-    widget:SetScript("OnLeave", function() GameTooltip:Hide() end)
-end
-
 local function inputBox(parent, x, y, width)
     local box = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
     box:SetSize(width, 22)
@@ -129,7 +120,8 @@ end
 function S.CreateSettings(parent, y, width, height, gap)
     local function field(column, label, tip, commit)
         local x = column * (width + gap)
-        S.Label(parent, label, x, y - math.floor((height - 17) / 2), 68, "CENTER")
+        local caption = S.Label(parent, label, x, y - math.floor((height - 17) / 2), 68, "CENTER")
+        S.LabelTooltip(parent, caption, label, tip)
         local box = inputBox(parent, x + 78, y - math.floor((height - 22) / 2), width - 78)
         box:SetTextInsets(0, 6, 0, 0)
         box:SetJustifyH("RIGHT")
@@ -139,22 +131,22 @@ function S.CreateSettings(parent, y, width, height, gap)
             commit(self:GetText())
             S.DrawRows()
         end)
-        tooltip(box, tip)
+        S.Tooltip(box, label, tip)
         return box
     end
 
-    lurePrice = field(1, "Lure Price", "Listing price for all lures, e.g. 4g 50s. Blank: use the highlighted row's Max Price.", function(text)
+    lurePrice = field(1, "Lure Price", "Optional listing price when planting a lure (e.g. 4g 50s). Leave blank to use the currently scanned item's Max Price. Never changes your buy limit.", function(text)
         local value, err = S.Price(text)
         if err then S.Notify(err) else S.SetLurePrice(value) end
     end)
-    minimum = field(2, "Min Qty", "Minimum available at or below Max Price across all watches. Blank or 0: any.", function(text)
+    minimum = field(2, "Min Qty", "Ignore commodity deals unless at least this many units are available at or below Max Price — helpful for skipping 1-item bait listings. Applies to all watches; blank or 0 allows any quantity.", function(text)
         local value, err = S.Quantity(text)
         if err then S.Notify("Min Qty must be a whole number, or blank for any quantity.")
         else S.SetMinimum(value ~= 0 and value or nil) end
     end)
 end
 
-local function edit(cell, index, key, x, width, parse, tip)
+local function edit(cell, index, key, x, width, parse, title, tip)
     local box = inputBox(cell, x, -2, width)
     box:SetJustifyH("RIGHT")
     -- InputBoxTemplate extends the left cap by 5, but the right cap is flush.
@@ -185,7 +177,7 @@ local function edit(cell, index, key, x, width, parse, tip)
         if key == "price" and back then nextRow = nextRow - 1 end
         focus(nextRow, key == "price" and "limit" or "price")
     end)
-    tooltip(box, tip)
+    S.Tooltip(box, title, tip)
     return box
 end
 
@@ -267,15 +259,20 @@ local function makeRow(i)
         GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
         GameTooltip:SetItemByID(self.row.id)
         local market = self.market:GetText()
-        if market and market ~= "" then GameTooltip:AddLine("Price: " .. market, 1, 0.82, 0) end
+        if market and market ~= "" then GameTooltip:AddLine("Lowest AH Price: " .. market, 1, 0.82, 0) end
         local bought = self.bought:GetText()
-        if bought ~= "0" then GameTooltip:AddLine("Bought: " .. bought, 1, 0.82, 0) end
+        if bought ~= "0" then GameTooltip:AddLine("Session Bought: " .. bought, 1, 0.82, 0) end
         GameTooltip:Show()
     end)
     cell:SetScript("OnLeave", function() GameTooltip:Hide() end)
     cell.check = CreateFrame("CheckButton", nil, cell, "UICheckButtonTemplate")
     cell.check:SetPoint("LEFT", -2, 0)
     cell.check:SetSize(26, 26)
+    cell.check:SetMotionScriptsWhileDisabled(true)
+    S.Tooltip(cell.check, function()
+        if cell.row and cell.row.price then return "Watch Item", "Include this item in scans." end
+        return "Watch Item", "Set a Max Price first to enable this watch."
+    end)
     cell.check:SetScript("OnClick", function(self)
         local checked = self:GetChecked() and true or false
         clearFocus()
@@ -293,8 +290,8 @@ local function makeRow(i)
     cell.icon:SetSize(21, 21)
     cell.icon:SetPoint("LEFT", 25, 0)
     cell.name = S.Label(cell, "", 50, -5, 108, "LEFT")
-    cell.price = edit(cell, i, "price", 166, 65, S.Price, "Max per item: 4g 50s 50c, 4.505g or 4.5s")
-    cell.limit = edit(cell, i, "limit", 244, 49, S.Quantity, "Remaining quantity. Blank: unlimited. 0: paused.")
+    cell.price = edit(cell, i, "price", 166, 65, S.Price, "Max Price", "Most you'll pay per item (e.g. 4g 50s, 4.5g, or 30c). Sniper will never buy above this price.")
+    cell.limit = edit(cell, i, "limit", 244, 49, S.Quantity, "Max Qty", "How many more to buy (counts down as you purchase). Leave blank for unlimited, or 0 to pause.")
     cell.market = S.Label(cell, "", MARKET_X, -5, MARKET_WIDTH, "RIGHT", "GameFontHighlightSmall")
     cell.bought = S.Label(cell, "", BOUGHT_X, -5, TABLE_WIDTH - BOUGHT_X, "RIGHT", "GameFontHighlightSmall")
 end
@@ -317,8 +314,10 @@ function S.CreateList(panel)
     S.Label(list, "Item", 25, 20, 120, "LEFT")
     S.Label(list, "Max Price", 160, 20, 71, "RIGHT")
     S.Label(list, "Max Qty", 234, 20, 59, "RIGHT")
-    S.Label(list, "Price", MARKET_X, 20, MARKET_WIDTH, "RIGHT")
+    local priceHeader = S.Label(list, "Price", MARKET_X, 20, MARKET_WIDTH, "RIGHT")
+    S.LabelTooltip(list, priceHeader, "Price", "Lowest buyout seen on the last scan (even if above Max Price).")
     boughtHeader = S.Label(list, "Bought", BOUGHT_X, 20, TABLE_WIDTH - BOUGHT_X, "RIGHT")
+    S.LabelTooltip(list, boughtHeader, "Bought", "Quantity and average unit price bought this session. Resets on reload or login.")
     empty = S.Label(list, "Drop an item here, or enter an ID or link above.", 0, -55, TABLE_WIDTH, "CENTER", "GameFontHighlight")
     scrollbar = CreateFrame("Slider", nil, list)
     scrollbar:SetPoint("TOPRIGHT", 0, 0)
@@ -350,5 +349,7 @@ function S.CreateList(panel)
             end
         end
     end)
+    remove:SetMotionScriptsWhileDisabled(true)
+    S.Tooltip(remove, "Remove", "Remove the selected item from your watchlist. Purchase history is kept.")
     panel:HookScript("OnHide", function() loading = nil; clearFocus() end)
 end
