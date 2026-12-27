@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-27
+
 - Adopt GitHub Actions validation and automated release workflow (`release.yml`), version sync tooling (`VERSION`, `scripts/`), and changelog enforcement.
 
 ## [0.1.0] - 2026-12-27
