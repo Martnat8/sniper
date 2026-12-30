@@ -1,6 +1,7 @@
 local _, S = ...
 local scan = S.scan
 local panel, found, errorLabel, buy, glow, auto, manual, showBuyTip, showAutoTip
+local auctionSnipes = {}
 local MARGIN, GAP = 9, 8
 local BUY_HEIGHT, SCAN_HEIGHT = 64, 31
 local SETTINGS_HEIGHT = 41
@@ -238,10 +239,47 @@ local function create()
     panel:SetScript("OnUpdate", animate)
 end
 
+local function auctionSnipe(parent, stockButton, itemID, below)
+    if not stockButton or auctionSnipes[parent] then return end
+    local button = S.Button(parent, "Snipe", 0, 0, below and stockButton:GetWidth() or 54, function()
+        local id = itemID()
+        if id and id > 0 then S.AddAuctionWatch(id)
+        else S.Notify("Choose an auction item to watch.") end
+    end)
+    button.ignoreInLayout = true
+    button:SetHeight(stockButton:GetHeight())
+    button:ClearAllPoints()
+    if below then
+        button:SetPoint("TOP", stockButton, "BOTTOM", 0, -4)
+    else
+        -- The Buyout button sits at the bottom of the individual item screen.
+        button:SetPoint("RIGHT", stockButton, "LEFT", -4, 0)
+    end
+    S.Tooltip(button, "Snipe", "Add the displayed item to your Sniper watchlist. Set a Max Price in Sniper to get BUY offers.")
+    auctionSnipes[parent] = button
+end
+
+local function attachAuctionSnipes(auction)
+    local commodities = auction.CommoditiesBuyFrame
+    local display = commodities and commodities.BuyDisplay
+    if display and display.GetItemID then
+        auctionSnipe(display, display.BuyButton, function() return display:GetItemID() end, true)
+    end
+    local items = auction.ItemBuyFrame
+    local buyout = items and items.BuyoutFrame
+    if buyout then
+        auctionSnipe(buyout, buyout.BuyoutButton, function()
+            local key = items.itemKey
+            if key and (key.battlePetSpeciesID or 0) == 0 then return key.itemID end
+        end)
+    end
+end
+
 function S.Show()
     if not AuctionHouseFrame or not AuctionHouseFrame:IsShown() then return end
     if not panel then create() end
     local anchor = AuctionHouseFrame
+    attachAuctionSnipes(anchor)
     panel:SetFrameStrata(anchor:GetFrameStrata())
     local scale = anchor:GetEffectiveScale() / UIParent:GetEffectiveScale()
     local right = (anchor:GetRight() or 0) * scale

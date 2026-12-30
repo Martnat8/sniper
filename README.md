@@ -37,7 +37,7 @@ Sniper is an Auction House watchlist and deal-finder for **WoW Forever**. Tell i
 
 Open the Auction House and the Sniper panel appears automatically. Drag the title bar to move it anywhere you like. Closing the panel stops scanning; reopen the Auction House to bring it back.
 
-1. **Add items to watch:** Drag and drop an item onto the list, or click the input box and Shift-click an item link (or type its item ID) and press **Enter**.
+1. **Add items to watch:** Type at least three characters of an item name and choose a suggestion from live Auction House listings. Use the mouse, or press **↑**/**↓** and **Enter**. Name searches share the Auction House browse results. You can also enter an item ID, Shift-click an item link, or drag and drop an item onto the list.
 2. **Set your price and limit:**
    - **Max Price** sets the most you'll pay per item. Enter a price such as `4g 50s`, `4.5g`, `4g50s50c`, or `30c`. Leave it blank to track an item's lowest price with **Auto Scan**. Set a price to get BUY offers or include the item in **Manual Scan**.
    - **Max Total Quantity** is how many you still want to buy. Leave it blank for unlimited, or enter `0` to pause the watch.
@@ -46,6 +46,8 @@ Open the Auction House and the Sniper panel appears automatically. Drag the titl
 4. **Grab the deal:** When a listing meets your rules, the **BUY** button lights up with the item, quantity, average unit price, and total cost. Click **BUY**—or bind **Sniper → Buy current match** in WoW's **Key Bindings** menu for faster sniping.
 
 Click a row to select it and highlight it in gold. Click **Remove** to remove the selected watch. The checkbox controls whether the item is scanned, and purchase history stays saved.
+
+When viewing a commodity in the Auction House, click **Snipe** directly below **Buy** to add it as an enabled watch. On individual auctions, **Snipe** is beside **Buyout**. Existing watches keep their settings. Set a **Max Price** in Sniper to get BUY offers.
 
 ---
 

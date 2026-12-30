@@ -8,6 +8,12 @@ local TABLE_WIDTH = S.LIST_WIDTH - 2 * PADDING
 local list, input, addButton, remove, scrollbar, empty, hint, boughtHeader
 local lurePrice, minimum, maximumPurchase
 local cells, offset, selected, loading = {}, 0
+local AH, lower = C_AuctionHouse, strlower or string.lower
+local characterCount = strlenutf8 or string.len
+local dropdown, lookup, inFlight, choice
+local suggestions, suggestionButtons = {}, {}
+local SUGGESTION_COUNT, SUGGESTION_HEIGHT = 6, 23
+local LOOKUP_DELAY, LOOKUP_TIMEOUT = 0.35, 5
 
 local function inputBox(parent, x, y, width)
     local box = CreateFrame("EditBox", nil, parent, "InputBoxTemplate")
@@ -57,6 +63,7 @@ function S.DrawRows()
     setValue(maximumPurchase, SniperDB.maxPurchaseQty and tostring(SniperDB.maxPurchaseQty) or "")
     input:SetEnabled(not busy)
     addButton:SetEnabled(not busy)
+    if busy then dropdown:Hide() end
     remove:SetEnabled(selected ~= nil and not busy)
     for i, cell in ipairs(cells) do
         local row = rows[offset + i]
@@ -190,9 +197,9 @@ local function edit(cell, index, key, x, width, parse, title, tip)
     return box
 end
 
-local function add(id)
+local function add(id, enabled)
     if S.scan.pending or S.scan.post then return end
-    if not id or id < 1 or id > 2147483647 then S.Notify("Enter an item ID or item link."); return end
+    if not id or id < 1 or id > 2147483647 then S.Notify("Enter a valid item ID or item link."); return end
     clearFocus()
     loading = nil
     local rows = SniperDB.items
@@ -207,16 +214,17 @@ local function add(id)
     if not index then
         local name, _, _, _, _, _, _, _, _, icon = C_Item.GetItemInfo(id)
         if not name then
-            loading = id
-            C_Item.RequestLoadItemDataByID(id)
+            local request = { id = id, enabled = enabled }
+            loading = request
             S.Notify("Loading item #" .. id .. "…")
+            C_Item.RequestLoadItemDataByID(id)
             C_Timer.After(8, function()
-                if loading == id then loading = nil; S.Notify("Item not found. Check the ID.") end
+                if loading == request then loading = nil; S.Notify("Item not found. Check the ID.") end
             end)
             return
         end
         index = #rows + 1
-        rows[index] = { id = id, name = name, icon = icon, enabled = false }
+        rows[index] = { id = id, name = name, icon = icon, enabled = enabled == true }
     end
     selected = rows[index]
     input:SetText("")
@@ -225,10 +233,20 @@ local function add(id)
 end
 
 function S.ItemLoaded(id, success)
-    if not loading or loading ~= id then return end
+    local request = loading
+    if not request or request.id ~= id then return end
     loading = nil
     if not success or not C_Item.GetItemInfo(id) then S.Notify("Item not found. Check the ID."); return end
-    add(id)
+    add(id, request.enabled)
+end
+
+function S.AddAuctionWatch(id)
+    if not S.auctionOpen then return end
+    if S.scan.pending or S.scan.post then return S.Notify("Finish the current transaction first.") end
+    if not S.panel or not S.panel:IsVisible() then S.Show() end
+    if not S.panel or not S.panel:IsVisible() then return end
+    add(id, true)
+    S.panel:Raise()
 end
 
 local function drop()
@@ -240,13 +258,149 @@ local function drop()
     end
 end
 
+local function itemID(text)
+    return tonumber(text:match("item:(%d+)") or text:match("^%s*(%d+)%s*$"))
+end
+
+local function choose(index)
+    choice = index
+    for i, button in ipairs(suggestionButtons) do button.selected:SetShown(i == choice) end
+end
+
+local function refreshSuggestions()
+    if not lookup or not lookup.results or not input:HasFocus() or not input:IsEnabled() then return end
+    local items, seen = {}, {}
+    local previous = suggestions[choice]
+    for _, result in ipairs(lookup.results) do
+        local key = result.itemKey
+        if key and key.itemID > 0 and not seen[key.itemID] and (key.battlePetSpeciesID or 0) == 0 then
+            local info = AH.GetItemKeyInfo(key)
+            local name = info and lower(info.itemName)
+            local start = name and name:find(lookup.term, 1, true)
+            if start then
+                seen[key.itemID] = true
+                local rank = name == lookup.term and 0 or (start == 1 and 1 or 2)
+                items[#items + 1] = { id = key.itemID, name = info.itemName, icon = info.iconFileID, rank = rank }
+            end
+        end
+    end
+    table.sort(items, function(a, b)
+        if a.rank ~= b.rank then return a.rank < b.rank end
+        if a.name ~= b.name then return a.name < b.name end
+        return a.id < b.id
+    end)
+
+    suggestions = items
+    local selectedIndex = 1
+    for i, button in ipairs(suggestionButtons) do
+        local item = items[i]
+        button:SetShown(item ~= nil)
+        if item then
+            button.icon:SetTexture(item.icon)
+            button.name:SetText(item.name)
+            button.id:SetText(tostring(item.id))
+            if previous and previous.id == item.id then selectedIndex = i end
+        end
+    end
+    choose(selectedIndex)
+    dropdown:SetHeight(math.min(#items, SUGGESTION_COUNT) * SUGGESTION_HEIGHT + 6)
+    dropdown:SetShown(#items > 0)
+end
+
+local function scheduleLookup()
+    local text = input:GetText():match("^%s*(.-)%s*$")
+    hint:SetShown(text == "")
+    lookup, suggestions, choice = nil, {}, nil
+    dropdown:Hide()
+    if input:HasFocus() and characterCount(text) >= 3 and not itemID(text) then
+        lookup = { term = lower(text), text = text, due = GetTime() + LOOKUP_DELAY }
+    end
+end
+
+function S.TickItemLookup()
+    if not S.auctionOpen then inFlight = nil; return end
+    local now = GetTime()
+    if inFlight then
+        if now < inFlight.deadline then return true end
+        inFlight = nil
+    end
+    if not lookup or lookup.payload or not input:HasFocus() or not input:IsVisible() or now < lookup.due
+        or S.scan.query or S.scan.queuedLure or S.scan.readyLure or not AH.IsThrottledMessageSystemReady() then return end
+    lookup.payload = {
+        searchString = lookup.text,
+        sorts = { { sortOrder = Enum.AuctionHouseSortOrder.Name, reverseSort = false } },
+    }
+    lookup.deadline = now + LOOKUP_TIMEOUT
+    inFlight = lookup
+    AH.SendBrowseQuery(lookup.payload)
+    return true
+end
+
+function S.OtherBrowseQuery(payload)
+    -- Browse responses do not identify their request. Ignore results after
+    -- a stock search or another addon replaces ours.
+    if inFlight and inFlight.payload ~= payload then inFlight.superseded = true end
+end
+
+function S.ItemLookupEvent(event)
+    if event == "ITEM_KEY_ITEM_INFO_RECEIVED" then return refreshSuggestions() end
+    local request = inFlight
+    inFlight = nil
+    if request and request == lookup and not request.superseded and event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" then
+        request.results = AH.GetBrowseResults()
+        refreshSuggestions()
+    end
+end
+
 local function submit()
     local text = input:GetText()
-    add(tonumber(text:match("item:(%d+)") or text:match("^%s*(%d+)%s*$")))
+    local id = itemID(text)
+    local candidate = suggestions[choice]
+    if id or candidate then return add(id or candidate.id) end
+    if lookup and lookup == inFlight then return end
+    if lookup and not lookup.payload then
+        if not input:HasFocus() then input:SetFocus() end
+        lookup.due = GetTime()
+        return
+    end
+    S.Notify("Choose an item suggestion, or enter an item ID or link.")
 end
 
 local function insertLink(link)
     if input:HasFocus() and link and link:find("item:", 1, true) then input:SetText(link) end
+end
+
+local function createSuggestions(group)
+    local width = input:GetWidth()
+    dropdown = CreateFrame("Frame", nil, group, "BackdropTemplate")
+    dropdown:SetPoint("TOPLEFT", input, "BOTTOMLEFT", -4, -2)
+    dropdown:SetWidth(width + 4)
+    dropdown:SetFrameLevel(group:GetFrameLevel() + 5)
+    dropdown:SetBackdrop({ bgFile = "Interface\\Buttons\\WHITE8X8",
+        edgeFile = "Interface\\Tooltips\\UI-Tooltip-Border", edgeSize = 10 })
+    dropdown:SetBackdropColor(0.07, 0.06, 0.05, 1)
+    dropdown:SetBackdropBorderColor(0.72, 0.66, 0.52)
+    dropdown:Hide()
+    for i = 1, SUGGESTION_COUNT do
+        local button = CreateFrame("Button", nil, dropdown)
+        suggestionButtons[i] = button
+        button:SetPoint("TOPLEFT", 3, -3 - (i - 1) * SUGGESTION_HEIGHT)
+        button:SetSize(width - 2, SUGGESTION_HEIGHT)
+        button.selected = button:CreateTexture(nil, "BACKGROUND")
+        button.selected:SetAllPoints()
+        button.selected:SetColorTexture(1, 0.78, 0.15, 0.24)
+        button.icon = button:CreateTexture(nil, "ARTWORK")
+        button.icon:SetSize(17, 17)
+        button.icon:SetPoint("LEFT", 4, 0)
+        button.name = S.Label(button, "", 25, -3, width - 89, "LEFT")
+        button.id = S.Label(button, "", width - 59, -3, 51, "RIGHT", "GameFontHighlightSmall")
+        button:RegisterForClicks("LeftButtonDown")
+        button:SetScript("OnEnter", function() choose(i) end)
+        button:SetScript("OnClick", function()
+            local item = suggestions[i]
+            if item then add(item.id) end
+        end)
+    end
 end
 
 local function makeRow(i)
@@ -321,7 +475,7 @@ function S.CreateList(panel)
     S.LabelTooltip(list, priceHeader, "Price", "Lowest buyout seen on the last scan (even if above Max Price).")
     boughtHeader = S.Label(list, "Bought", BOUGHT_X, 20, TABLE_WIDTH - BOUGHT_X, "RIGHT")
     S.LabelTooltip(list, boughtHeader, "Bought", "Quantity and average unit price bought this session. Resets on reload or login.")
-    empty = S.Label(list, "Drop an item here, or enter an ID or link above.", 0, -55, TABLE_WIDTH, "CENTER", "GameFontHighlight")
+    empty = S.Label(list, "Drop an item here or add one above.", 0, -55, TABLE_WIDTH, "CENTER", "GameFontHighlight")
     scrollbar = CreateFrame("Slider", nil, list)
     scrollbar:SetPoint("TOPRIGHT", 0, 0)
     scrollbar:SetSize(14, HEIGHT * VISIBLE)
@@ -333,8 +487,18 @@ function S.CreateList(panel)
     scrollbar:SetScript("OnValueChanged", function(_, value) scroll(math.floor(value + 0.5)) end)
     for i = 1, VISIBLE do makeRow(i) end
     input = inputBox(group, 13, -7, S.LIST_WIDTH - 187)
-    hint = S.Label(input, "Item ID, Shift-click link, or drop", 4, -3, input:GetWidth() - 15, "LEFT", "GameFontDisableSmall")
-    input:SetScript("OnTextChanged", function(self) hint:SetShown(self:GetText() == "") end)
+    hint = S.Label(input, "Item name, ID, Shift-click link, or drop", 4, -3, input:GetWidth() - 15, "LEFT", "GameFontDisableSmall")
+    createSuggestions(group)
+    input:SetAltArrowKeyMode(false)
+    input:SetScript("OnTextChanged", scheduleLookup)
+    input:SetScript("OnEditFocusGained", scheduleLookup)
+    input:SetScript("OnEditFocusLost", function() dropdown:Hide() end)
+    input:SetScript("OnArrowPressed", function(_, key)
+        if not dropdown:IsShown() then return end
+        local last = math.min(#suggestions, SUGGESTION_COUNT)
+        if key == "UP" then choose(math.max(1, choice - 1))
+        elseif key == "DOWN" then choose(math.min(last, choice + 1)) end
+    end)
     input:SetScript("OnEnterPressed", submit)
     input:SetScript("OnReceiveDrag", drop)
     input:HookScript("OnMouseDown", drop)

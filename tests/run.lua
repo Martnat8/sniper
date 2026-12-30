@@ -1155,4 +1155,109 @@ do
     submit(maximumPurchase, "0"); eq(SniperDB.maxPurchaseQty, nil)
     eq(maximumPurchase:GetText(), "")
 end
+
+-- Name suggestions debounce, ignore stale and interrupted searches, and select by keyboard or mouse.
+do
+    S.Stop()
+    local oldRows = SniperDB.items
+    local exact, prefix, substring = 81, 82, 83
+    client.itemNames[exact], client.itemNames[prefix], client.itemNames[substring] =
+        "Mageweave Cloth", "Mageweave Cloth Scrap", "Bolt of Mageweave Cloth"
+    local function result(id)
+        return { itemKey = C_AuctionHouse.MakeItemKey(id) }
+    end
+
+    local queries = #client.browseQueries
+    input:SetFocus(); input:SetText("Ma"); wait(0.4); eq(#client.browseQueries, queries)
+    input:SetText("Mage"); wait(0.2); input:SetText("Mageweave"); wait(0.2)
+    eq(#client.browseQueries, queries)
+    wait(0.16); eq(client.browseQueries[queries + 1].searchString, "Mageweave")
+    input:SetText("Mageweave Cloth")
+    client.browse = { result(exact) }
+    event("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    wait(0.36); eq(client.browseQueries[queries + 2].searchString, "Mageweave Cloth")
+    client.browse = { result(substring), result(prefix), result(exact), result(exact), result(84) }
+    event("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    local firstMatch = find("Texture", tostring(exact)).parent
+    local nextMatch = find("Texture", tostring(prefix)).parent
+    eq(firstMatch.selected:IsShown(), true)
+    input:fire("OnArrowPressed", "DOWN"); eq(nextMatch.selected:IsShown(), true)
+    input:fire("OnEnterPressed")
+    eq(oldRows[2].id, prefix); eq(oldRows[2].enabled, false)
+    eq(nextMatch:IsVisible(), false)
+
+    input:SetFocus(); input:SetText("Mageweave Cloth"); wait(0.36)
+    C_AuctionHouse.SendBrowseQuery({ searchString = "stock search" })
+    event("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    eq(firstMatch:IsVisible(), false)
+    input:SetText("Mageweave"); wait(0.36)
+    client.browse = { result(exact) }; client.missingKey = exact
+    event("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    eq(firstMatch:IsVisible(), false)
+    client.missingKey = nil; event("ITEM_KEY_ITEM_INFO_RECEIVED", exact)
+    eq(firstMatch:IsVisible(), true)
+    firstMatch:Click(); eq(oldRows[3].id, exact)
+    eq(firstMatch:IsVisible(), false)
+
+    local browseCount, scanCount = #client.browseQueries, #client.sent
+    auto:Click(); wait(1.21); eq(#client.sent, scanCount + 1)
+    input:SetFocus(); input:SetText("Mageweave"); wait(0.36)
+    eq(#client.browseQueries, browseCount)
+    event("COMMODITY_SEARCH_RESULTS_UPDATED", oldRows[1].id)
+    wait(0.36); eq(#client.browseQueries, browseCount + 1)
+    wait(1.21); eq(#client.sent, scanCount + 1)
+    event("AUCTION_HOUSE_BROWSE_FAILURE")
+    wait(0.01); eq(#client.sent, scanCount + 2)
+    auto:Click()
+end
+
+-- Stock purchase frames get one Snipe button each, and the click only adds a watch.
+do
+    local commodityFrame = CreateFrame("Frame", nil, AuctionHouseFrame)
+    AuctionHouseFrame.CommoditiesBuyFrame = commodityFrame
+    local display = CreateFrame("Frame", nil, commodityFrame)
+    commodityFrame.BuyDisplay = display
+    display.GetItemID = function(self) return self.itemID end
+    display.BuyButton = CreateFrame("Button", nil, display)
+    display.BuyButton:SetSize(196, 22)
+    local itemFrame = CreateFrame("Frame", nil, AuctionHouseFrame)
+    AuctionHouseFrame.ItemBuyFrame = itemFrame
+    itemFrame.BuyoutFrame = CreateFrame("Frame", nil, itemFrame)
+    itemFrame.BuyoutFrame.BuyoutButton = CreateFrame("Button", nil, itemFrame.BuyoutFrame)
+    itemFrame.BuyoutFrame.BuyoutButton:SetSize(110, 22)
+    itemFrame:Hide()
+    S.Show()
+
+    local commoditySnipe, itemSnipe
+    for _, widget in ipairs(client.frames) do
+        if widget.text == "Snipe" and widget.parent == display then commoditySnipe = widget end
+        if widget.text == "Snipe" and widget.parent == itemFrame.BuyoutFrame then itemSnipe = widget end
+    end
+    eq(commoditySnipe.points.TOP.relative, display.BuyButton); eq(commoditySnipe.points.TOP.target, "BOTTOM")
+    eq(commoditySnipe.width, 196); eq(commoditySnipe.height, 22)
+    eq(itemSnipe.points.RIGHT.relative, itemFrame.BuyoutFrame.BuyoutButton)
+    eq(itemSnipe:IsVisible(), false)
+
+    local watched, count = SniperDB.items, #SniperDB.items
+    local quotes, bids = #client.quotes, #client.bids
+    display.itemID = 85
+    client.uncached = display.itemID
+    S.panel:Hide(); commoditySnipe:Click(); eq(S.panel:IsVisible(), true)
+    eq(#watched, count)
+    client.uncached = nil; event("ITEM_DATA_LOAD_RESULT", 85, true)
+    local added = watched[count + 1]
+    eq(added.id, 85); eq(added.enabled, true); eq(added.price, nil)
+    submit(GetCurrentKeyBoardFocus(), "5s", "OnTabPressed")
+    submit(GetCurrentKeyBoardFocus(), "7")
+    find("CheckButton", nil, count + 1):Click()
+    commoditySnipe:Click()
+    eq(#watched, count + 1); eq(added.enabled, false); eq(added.price, 500); eq(added.limit, 7)
+    commodityFrame:Hide(); itemFrame:Show()
+    itemFrame.itemKey = C_AuctionHouse.MakeItemKey(86)
+    itemSnipe:Click()
+    eq(watched[count + 2].id, 86); eq(watched[count + 2].enabled, true)
+    eq(commoditySnipe:IsVisible(), false); eq(#client.quotes, quotes); eq(#client.bids, bids)
+    local frames = #client.frames
+    S.Show(); eq(#client.frames, frames)
+end
 print("Sniper: " .. checks .. " checks passed")

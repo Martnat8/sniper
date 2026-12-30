@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 - Add a per-purchase quantity cap, clarify the minimum and total quantity labels, allow Auto Scan to track prices without a Max Price, and highlight the selected watchlist row in gold.
+- Add item-name suggestions from Auction House listings and a Snipe button on commodity and individual auction item screens.
 
 ## [0.1.1] - 2026-12-27
 
