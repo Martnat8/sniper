@@ -3,13 +3,14 @@ local scan = S.scan
 local panel, found, errorLabel, buy, glow, auto, manual, showBuyTip, showAutoTip
 local MARGIN, GAP = 9, 8
 local BUY_HEIGHT, SCAN_HEIGHT = 64, 31
+local SETTINGS_HEIGHT = 41
 local MATCH_HEIGHT, ERROR_LINE = 48, 17
 local HOLD_SECONDS, FADE_SECONDS = 2, 2
 local BUY_TOP = S.LIST_HEIGHT + MATCH_HEIGHT
 local LURE_TOP = BUY_TOP + BUY_HEIGHT + GAP
-local SCAN_TOP = LURE_TOP + SCAN_HEIGHT + GAP
+local SCAN_TOP = LURE_TOP + SETTINGS_HEIGHT + GAP
 local SCAN_WIDTH = (S.LIST_WIDTH - GAP) / 2
-local LURE_WIDTH = (S.LIST_WIDTH - 2 * GAP) / 3
+local SETTINGS_WIDTH = (S.LIST_WIDTH - 3 * GAP) / 4
 -- Forever's InsetBg starts at (4, -24) and ends at (-6, 4).
 local WIDTH = 4 + MARGIN + S.LIST_WIDTH + MARGIN + 6
 local HEIGHT = 24 + MARGIN + SCAN_TOP + SCAN_HEIGHT + MARGIN + 4
@@ -215,8 +216,8 @@ local function create()
     errorLabel:SetWordWrap(true)
     errorLabel:SetTextColor(1, 0.2, 0.2)
     makeBuy(content)
-    S.CreateLure(content, -LURE_TOP, LURE_WIDTH, SCAN_HEIGHT)
-    S.CreateSettings(content, -LURE_TOP, LURE_WIDTH, SCAN_HEIGHT, GAP)
+    S.CreateLure(content, -LURE_TOP - (SETTINGS_HEIGHT - SCAN_HEIGHT) / 2, SETTINGS_WIDTH, SCAN_HEIGHT)
+    S.CreateSettings(content, -LURE_TOP, SETTINGS_WIDTH, GAP)
     auto = S.Button(content, "Auto Scan", 0, -SCAN_TOP, SCAN_WIDTH, function()
         S.ClearFocus()
         if scan.auto or scan.recheck then S.Stop() else S.Start(true) end
@@ -231,9 +232,9 @@ local function create()
     manual:SetMotionScriptsWhileDisabled(true)
     showAutoTip = S.Tooltip(auto, function()
         if scan.auto or scan.recheck then return "Stop Scanning", "Stop the active scan." end
-        return "Auto Scan", "Continuously scan enabled items and refresh matches. Never buys automatically."
+        return "Auto Scan", "Continuously scan enabled items, including items with a blank Max Price. Never buys automatically."
     end)
-    S.Tooltip(manual, "Manual Scan", "Run a single scan pass across your enabled items.")
+    S.Tooltip(manual, "Manual Scan", "Run a single scan pass across enabled items with a Max Price.")
     panel:SetScript("OnUpdate", animate)
 end
 

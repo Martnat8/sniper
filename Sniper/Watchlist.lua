@@ -1,10 +1,12 @@
 local _, S = ...
 local VISIBLE, HEIGHT = 5, 27
-S.LIST_WIDTH, S.LIST_HEIGHT = 472, 59 + HEIGHT * VISIBLE
+S.LIST_WIDTH, S.LIST_HEIGHT = 528, 59 + HEIGHT * VISIBLE
 local PADDING, SCROLL_SPACE = 6, 16
-local MARKET_X, MARKET_WIDTH, BOUGHT_X = 299, 64, 369
+local TOTAL_X, TOTAL_WIDTH = 238, 111
+local MARKET_X, MARKET_WIDTH, BOUGHT_X = 355, 64, 425
 local TABLE_WIDTH = S.LIST_WIDTH - 2 * PADDING
-local list, input, addButton, remove, scrollbar, empty, hint, boughtHeader, lurePrice, minimum
+local list, input, addButton, remove, scrollbar, empty, hint, boughtHeader
+local lurePrice, minimum, maximumPurchase
 local cells, offset, selected, loading = {}, 0
 
 local function inputBox(parent, x, y, width)
@@ -51,6 +53,8 @@ function S.DrawRows()
     setValue(lurePrice, S.Money(SniperDB.lurePrice))
     minimum:SetEnabled(not busy)
     setValue(minimum, SniperDB.minQty and tostring(SniperDB.minQty) or "")
+    maximumPurchase:SetEnabled(not busy)
+    setValue(maximumPurchase, SniperDB.maxPurchaseQty and tostring(SniperDB.maxPurchaseQty) or "")
     input:SetEnabled(not busy)
     addButton:SetEnabled(not busy)
     remove:SetEnabled(selected ~= nil and not busy)
@@ -59,6 +63,7 @@ function S.DrawRows()
         cell.row = row
         cell:SetShown(row ~= nil)
         cell.scanning:SetShown(row ~= nil and row == active)
+        cell.selection:SetShown(row ~= nil and row == selected)
         if row then
             local stats = S.session[row.id]
             cell.check:SetChecked(row.enabled)
@@ -81,6 +86,7 @@ local function clearFocus()
     input:ClearFocus()
     lurePrice:ClearFocus()
     minimum:ClearFocus()
+    maximumPurchase:ClearFocus()
     for _, cell in ipairs(cells) do
         cell.price:ClearFocus()
         cell.limit:ClearFocus()
@@ -117,12 +123,12 @@ local function focus(index, field)
     cells[index - offset][field]:SetFocus()
 end
 
-function S.CreateSettings(parent, y, width, height, gap)
+function S.CreateSettings(parent, y, width, gap)
     local function field(column, label, tip, commit)
         local x = column * (width + gap)
-        local caption = S.Label(parent, label, x, y - math.floor((height - 17) / 2), 68, "CENTER")
+        local caption = S.Label(parent, label, x, y, width, "CENTER")
         S.LabelTooltip(parent, caption, label, tip)
-        local box = inputBox(parent, x + 78, y - math.floor((height - 22) / 2), width - 78)
+        local box = inputBox(parent, x + 7, y - 19, width - 14)
         box:SetTextInsets(0, 6, 0, 0)
         box:SetJustifyH("RIGHT")
         box:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
@@ -139,11 +145,15 @@ function S.CreateSettings(parent, y, width, height, gap)
         local value, err = S.Price(text)
         if err then S.Notify(err) else S.SetLurePrice(value) end
     end)
-    minimum = field(2, "Min Qty", "Ignore commodity deals unless at least this many units are available at or below Max Price — helpful for skipping 1-item bait listings. Applies to all watches; blank or 0 allows any quantity.", function(text)
-        local value, err = S.Quantity(text)
-        if err then S.Notify("Min Qty must be a whole number, or blank for any quantity.")
-        else S.SetMinimum(value ~= 0 and value or nil) end
-    end)
+    local function quantityField(column, label, tip, save)
+        return field(column, label, tip, function(text)
+            local value, err = S.Quantity(text)
+            if err then S.Notify(label .. " must be a whole number, or blank for no limit.")
+            else save(value ~= 0 and value or nil) end
+        end)
+    end
+    minimum = quantityField(2, "Min Purchase Qty", "Minimum units that must be available at or below Max Price before showing a match. Applies to all watches. Leave blank or enter 0 to accept any supply.", S.SetMinimum)
+    maximumPurchase = quantityField(3, "Max Purchase Qty", "Most units to buy with one BUY click or keybind. Applies to all watches. Leave blank or enter 0 for no per-purchase cap.", S.SetMaxPurchaseQty)
 end
 
 local function edit(cell, index, key, x, width, parse, title, tip)
@@ -163,7 +173,6 @@ local function edit(cell, index, key, x, width, parse, title, tip)
         if err then S.Notify(err) end
         if not err and row and not S.scan.pending and not S.scan.post and value ~= row[key] then
             row[key] = value
-            if key == "price" and not value then row.enabled = false end
             S.Changed(row)
         else
             setValue(self, self.saved or "")
@@ -248,6 +257,9 @@ local function makeRow(i)
     cell.scanning = cell:CreateTexture(nil, "BACKGROUND")
     cell.scanning:SetAllPoints()
     cell.scanning:SetColorTexture(1, 0.78, 0.15, 0.14)
+    cell.selection = cell:CreateTexture(nil, "BACKGROUND", nil, 1)
+    cell.selection:SetAllPoints()
+    cell.selection:SetColorTexture(1, 0.78, 0.15, 0.34)
     cell:SetScript("OnReceiveDrag", drop)
     cell:SetScript("OnClick", function()
         if drop() then return end
@@ -269,20 +281,11 @@ local function makeRow(i)
     cell.check:SetPoint("LEFT", -2, 0)
     cell.check:SetSize(26, 26)
     cell.check:SetMotionScriptsWhileDisabled(true)
-    S.Tooltip(cell.check, function()
-        if cell.row and cell.row.price then return "Watch Item", "Include this item in scans." end
-        return "Watch Item", "Set a Max Price first to enable this watch."
-    end)
+    S.Tooltip(cell.check, "Watch Item", "Include this item in scans. With Max Price blank, Auto Scan updates Price.")
     cell.check:SetScript("OnClick", function(self)
         local checked = self:GetChecked() and true or false
         clearFocus()
         local row = cell.row
-        if not row.price and checked then
-            self:SetChecked(false)
-            cell.price:SetFocus()
-            S.Notify("Set a max price before enabling.")
-            return
-        end
         row.enabled = checked
         S.Changed(row)
     end)
@@ -290,8 +293,8 @@ local function makeRow(i)
     cell.icon:SetSize(21, 21)
     cell.icon:SetPoint("LEFT", 25, 0)
     cell.name = S.Label(cell, "", 50, -5, 108, "LEFT")
-    cell.price = edit(cell, i, "price", 166, 65, S.Price, "Max Price", "Most you'll pay per item (e.g. 4g 50s, 4.5g, or 30c). Sniper will never buy above this price.")
-    cell.limit = edit(cell, i, "limit", 244, 49, S.Quantity, "Max Qty", "How many more to buy (counts down as you purchase). Leave blank for unlimited, or 0 to pause.")
+    cell.price = edit(cell, i, "price", 166, 65, S.Price, "Max Price", "Most you'll pay per item (e.g. 4g 50s, 4.5g, or 30c). Leave blank to track prices in Auto Scan. Set a price to enable BUY offers.")
+    cell.limit = edit(cell, i, "limit", TOTAL_X + TOTAL_WIDTH - 60, 60, S.Quantity, "Max Total Quantity", "How many more to buy (counts down as you purchase). Leave blank for unlimited, or 0 to pause.")
     cell.market = S.Label(cell, "", MARKET_X, -5, MARKET_WIDTH, "RIGHT", "GameFontHighlightSmall")
     cell.bought = S.Label(cell, "", BOUGHT_X, -5, TABLE_WIDTH - BOUGHT_X, "RIGHT", "GameFontHighlightSmall")
 end
@@ -313,7 +316,7 @@ function S.CreateList(panel)
     list:SetScript("OnMouseDown", drop)
     S.Label(list, "Item", 25, 20, 120, "LEFT")
     S.Label(list, "Max Price", 160, 20, 71, "RIGHT")
-    S.Label(list, "Max Qty", 234, 20, 59, "RIGHT")
+    S.Label(list, "Max Total Quantity", TOTAL_X, 20, TOTAL_WIDTH, "RIGHT")
     local priceHeader = S.Label(list, "Price", MARKET_X, 20, MARKET_WIDTH, "RIGHT")
     S.LabelTooltip(list, priceHeader, "Price", "Lowest buyout seen on the last scan (even if above Max Price).")
     boughtHeader = S.Label(list, "Bought", BOUGHT_X, 20, TABLE_WIDTH - BOUGHT_X, "RIGHT")
@@ -329,16 +332,16 @@ function S.CreateList(panel)
     scrollbar:GetThumbTexture():SetSize(18, 28)
     scrollbar:SetScript("OnValueChanged", function(_, value) scroll(math.floor(value + 0.5)) end)
     for i = 1, VISIBLE do makeRow(i) end
-    input = inputBox(group, 13, -7, 285)
-    hint = S.Label(input, "Item ID, Shift-click link, or drop", 4, -3, 270, "LEFT", "GameFontDisableSmall")
+    input = inputBox(group, 13, -7, S.LIST_WIDTH - 187)
+    hint = S.Label(input, "Item ID, Shift-click link, or drop", 4, -3, input:GetWidth() - 15, "LEFT", "GameFontDisableSmall")
     input:SetScript("OnTextChanged", function(self) hint:SetShown(self:GetText() == "") end)
     input:SetScript("OnEnterPressed", submit)
     input:SetScript("OnReceiveDrag", drop)
     input:HookScript("OnMouseDown", drop)
     if ChatFrameUtil and ChatFrameUtil.InsertLink then hooksecurefunc(ChatFrameUtil, "InsertLink", insertLink) end
     if ChatEdit_InsertLink then hooksecurefunc("ChatEdit_InsertLink", insertLink) end
-    addButton = S.Button(group, "Add", 308, -6, 66, submit)
-    remove = S.Button(group, "Remove", 379, -6, 87, function()
+    addButton = S.Button(group, "Add", S.LIST_WIDTH - 164, -6, 66, submit)
+    remove = S.Button(group, "Remove", S.LIST_WIDTH - 93, -6, 87, function()
         clearFocus()
         for i, row in ipairs(SniperDB.items) do
             if row == selected then

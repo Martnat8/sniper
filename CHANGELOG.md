@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Add a per-purchase quantity cap, clarify the minimum and total quantity labels, allow Auto Scan to track prices without a Max Price, and highlight the selected watchlist row in gold.
+
 ## [0.1.1] - 2026-12-27
 
 - Adopt GitHub Actions validation and automated release workflow (`release.yml`), version sync tooling (`VERSION`, `scripts/`), and changelog enforcement.

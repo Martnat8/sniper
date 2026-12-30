@@ -35,7 +35,8 @@ The test suite loads the manifest and key binding against mocked Forever frames,
 
 - Check panel fit and scrolling at your UI scale.
 - Switch between profession recipes with long names and two columns of materials, check prices with the Auction House closed, then open the Auction House and test **Snipe** with a disposable watchlist.
-- Test an inexpensive commodity with a small **Max Qty** cap and an individual item buyout. Verify the key binding and compare the receipt against mail, then reopen the Auction House and `/reload` to verify SavedVariables persistence. Do not use a high price limit for testing.
+- Test an inexpensive commodity with a small **Max Purchase Qty** and a separate **Max Total Quantity**, then test an individual item buyout. Verify the key binding and compare the receipt against mail. Reopen the Auction House and `/reload` to verify SavedVariables persistence. Use a low price limit for testing.
+- Enable a watch with **Max Price** blank and check that **Auto Scan** updates **Price**. Click its row and toggle its checkbox to verify the gold selection stays independent of scan eligibility.
 - For **Plant Lure**, choose an inexpensive item you are willing to sell. Verify the ready prompt shows **Max Price** when **Lure Price** is blank and the custom price when set. Right-click **Post Lure** to resume scanning without posting. On a second attempt, left-click **Post Lure** once and verify the listing in your auctions. If no receipt arrives, check your auctions and mail before trying again.
 
 ## API references
