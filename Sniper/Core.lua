@@ -7,7 +7,8 @@ local frame = CreateFrame("Frame")
 local events = {
     "ADDON_LOADED", "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED",
     "ITEM_DATA_LOAD_RESULT", "UI_ERROR_MESSAGE",
-    "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", "AUCTION_HOUSE_BROWSE_FAILURE", "ITEM_KEY_ITEM_INFO_RECEIVED",
+    "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED", "AUCTION_HOUSE_BROWSE_RESULTS_ADDED",
+    "AUCTION_HOUSE_BROWSE_FAILURE", "ITEM_KEY_ITEM_INFO_RECEIVED",
     "COMMODITY_SEARCH_RESULTS_UPDATED", "COMMODITY_SEARCH_RESULTS_ADDED",
     "ITEM_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_ADDED",
     "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED", "AUCTION_HOUSE_SHOW_ERROR",
@@ -54,9 +55,9 @@ frame:SetScript("OnEvent", function(self, event, first, ...)
         if S.panel then S.panel:Hide() end
     elseif event == "ITEM_DATA_LOAD_RESULT" then
         S.ItemLoaded(first, ...)
-    elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" or event == "AUCTION_HOUSE_BROWSE_FAILURE"
-        or event == "ITEM_KEY_ITEM_INFO_RECEIVED" then
-        S.ItemLookupEvent(event)
+    elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" or event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED"
+        or event == "AUCTION_HOUSE_BROWSE_FAILURE" or event == "ITEM_KEY_ITEM_INFO_RECEIVED" then
+        S.ItemLookupEvent(event, first)
     else
         if S.scan.post and S.PostEvent(event, first, ...) then return end
         S.AuctionEvent(event, first, ...)

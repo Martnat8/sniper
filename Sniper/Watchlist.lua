@@ -10,7 +10,7 @@ local lurePrice, minimum, maximumPurchase
 local cells, offset, selected, loading = {}, 0
 local AH, lower = C_AuctionHouse, strlower or string.lower
 local characterCount = strlenutf8 or string.len
-local dropdown, lookup, inFlight, choice
+local dropdown, lookupStatus, lookup, inFlight, choice, sendingLookup
 local suggestions, suggestionButtons = {}, {}
 local SUGGESTION_COUNT, SUGGESTION_HEIGHT = 6, 23
 local LOOKUP_DELAY, LOOKUP_TIMEOUT = 0.35, 5
@@ -267,15 +267,31 @@ local function choose(index)
     for i, button in ipairs(suggestionButtons) do button.selected:SetShown(i == choice) end
 end
 
+local function showLookupStatus(request, message)
+    if request ~= lookup or not input:HasFocus() or not input:IsEnabled() then return end
+    for _, button in ipairs(suggestionButtons) do button:Hide() end
+    lookupStatus:SetText(message)
+    lookupStatus:Show()
+    dropdown:SetHeight(SUGGESTION_HEIGHT + 6)
+    dropdown:Show()
+end
+
+local function failLookup(request, message)
+    request.failed = true
+    showLookupStatus(request, message)
+end
+
 local function refreshSuggestions()
     if not lookup or not lookup.results or not input:HasFocus() or not input:IsEnabled() then return end
     local items, seen = {}, {}
+    local waitingForNames = false
     local previous = suggestions[choice]
     for _, result in ipairs(lookup.results) do
         local key = result.itemKey
         if key and key.itemID > 0 and not seen[key.itemID] and (key.battlePetSpeciesID or 0) == 0 then
             local info = AH.GetItemKeyInfo(key)
-            local name = info and lower(info.itemName)
+            local name = info and info.itemName and lower(info.itemName)
+            if not name then waitingForNames = true end
             local start = name and name:find(lookup.term, 1, true)
             if start then
                 seen[key.itemID] = true
@@ -303,8 +319,12 @@ local function refreshSuggestions()
         end
     end
     choose(selectedIndex)
+    if #items == 0 then
+        return showLookupStatus(lookup, waitingForNames and "Loading item names…" or "No matching auctions.")
+    end
+    lookupStatus:Hide()
     dropdown:SetHeight(math.min(#items, SUGGESTION_COUNT) * SUGGESTION_HEIGHT + 6)
-    dropdown:SetShown(#items > 0)
+    dropdown:Show()
 end
 
 local function scheduleLookup()
@@ -314,6 +334,7 @@ local function scheduleLookup()
     dropdown:Hide()
     if input:HasFocus() and characterCount(text) >= 3 and not itemID(text) then
         lookup = { term = lower(text), text = text, due = GetTime() + LOOKUP_DELAY }
+        showLookupStatus(lookup, "Searching auctions…")
     end
 end
 
@@ -322,34 +343,53 @@ function S.TickItemLookup()
     local now = GetTime()
     if inFlight then
         if now < inFlight.deadline then return true end
+        failLookup(inFlight, "Item search timed out. Press Enter to retry.")
         inFlight = nil
     end
-    if not lookup or lookup.payload or not input:HasFocus() or not input:IsVisible() or now < lookup.due
-        or S.scan.query or S.scan.queuedLure or S.scan.readyLure or not AH.IsThrottledMessageSystemReady() then return end
-    lookup.payload = {
-        searchString = lookup.text,
-        sorts = { { sortOrder = Enum.AuctionHouseSortOrder.Name, reverseSort = false } },
+    local request = lookup
+    if not request or request.sent or request.failed or not input:HasFocus() or not input:IsVisible() or now < request.due then return end
+    if S.scan.query or S.scan.queuedLure or S.scan.readyLure or not AH.IsThrottledMessageSystemReady() then
+        if now >= request.due + LOOKUP_TIMEOUT then
+            failLookup(request, "Auction House is busy. Press Enter to retry.")
+        end
+        return
+    end
+    -- Match the stock Forever Browse query. It supplies both sorts and a filter list.
+    local sort = Enum.AuctionHouseSortOrder
+    local payload = {
+        searchString = request.text,
+        filters = {},
+        sorts = {
+            { sortOrder = sort.Price, reverseSort = false },
+            { sortOrder = sort.Name, reverseSort = false },
+        },
     }
-    lookup.deadline = now + LOOKUP_TIMEOUT
-    inFlight = lookup
-    AH.SendBrowseQuery(lookup.payload)
-    return true
+    request.sent, request.deadline = true, now + LOOKUP_TIMEOUT
+    inFlight, sendingLookup = request, true
+    local ok = pcall(AH.SendBrowseQuery, payload)
+    sendingLookup = false
+    if not ok and inFlight == request then
+        inFlight = nil
+        failLookup(request, "Item search failed. Press Enter to retry.")
+    end
+    return inFlight ~= nil
 end
 
-function S.OtherBrowseQuery(payload)
+function S.OtherBrowseQuery()
     -- Browse responses do not identify their request. Ignore results after
     -- a stock search or another addon replaces ours.
-    if inFlight and inFlight.payload ~= payload then inFlight.superseded = true end
+    if inFlight and not sendingLookup then inFlight.superseded = true end
 end
 
-function S.ItemLookupEvent(event)
+function S.ItemLookupEvent(event, added)
     if event == "ITEM_KEY_ITEM_INFO_RECEIVED" then return refreshSuggestions() end
     local request = inFlight
     inFlight = nil
-    if request and request == lookup and not request.superseded and event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" then
-        request.results = AH.GetBrowseResults()
-        refreshSuggestions()
-    end
+    if not request or request ~= lookup or event == "AUCTION_HOUSE_CLOSED" then return end
+    if request.superseded then return failLookup(request, "Item search was interrupted. Press Enter to retry.") end
+    if event == "AUCTION_HOUSE_BROWSE_FAILURE" then return failLookup(request, "Item search failed. Press Enter to retry.") end
+    request.results = (event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" and added) or AH.GetBrowseResults()
+    refreshSuggestions()
 end
 
 local function submit()
@@ -358,8 +398,9 @@ local function submit()
     local candidate = suggestions[choice]
     if id or candidate then return add(id or candidate.id) end
     if lookup and lookup == inFlight then return end
-    if lookup and not lookup.payload then
+    if lookup and (lookup.failed or not lookup.sent) then
         if not input:HasFocus() then input:SetFocus() end
+        if lookup.failed then scheduleLookup() end
         lookup.due = GetTime()
         return
     end
@@ -381,6 +422,8 @@ local function createSuggestions(group)
     dropdown:SetBackdropColor(0.07, 0.06, 0.05, 1)
     dropdown:SetBackdropBorderColor(0.72, 0.66, 0.52)
     dropdown:Hide()
+    lookupStatus = S.Label(dropdown, "", 8, -6, width - 12, "LEFT", "GameFontHighlightSmall")
+    lookupStatus:Hide()
     for i = 1, SUGGESTION_COUNT do
         local button = CreateFrame("Button", nil, dropdown)
         suggestionButtons[i] = button
@@ -494,7 +537,7 @@ function S.CreateList(panel)
     input:SetScript("OnEditFocusGained", scheduleLookup)
     input:SetScript("OnEditFocusLost", function() dropdown:Hide() end)
     input:SetScript("OnArrowPressed", function(_, key)
-        if not dropdown:IsShown() then return end
+        if not dropdown:IsShown() or #suggestions == 0 then return end
         local last = math.min(#suggestions, SUGGESTION_COUNT)
         if key == "UP" then choose(math.max(1, choice - 1))
         elseif key == "DOWN" then choose(math.min(last, choice + 1)) end

@@ -210,7 +210,14 @@ C_AuctionHouse = {
     end,
     IsThrottledMessageSystemReady = function() return not M.throttled end,
     GetBrowseResults = function() return M.browse end,
-    SendBrowseQuery = function(query) table.insert(M.browseQueries, query) end,
+    SendBrowseQuery = function(query)
+        if M.browseError then error(M.browseError) end
+        assert(type(query.filters) == "table", "Browse query needs a filter list")
+        assert(#query.sorts == 2, "Browse query needs both stock sort fields")
+        local sort = Enum.AuctionHouseSortOrder
+        assert(query.sorts[1].sortOrder == sort.Price and query.sorts[2].sortOrder == sort.Name)
+        table.insert(M.browseQueries, query)
+    end,
     SendSearchQuery = send, SendSellSearchQuery = send,
     HasFullCommoditySearchResults = function() return not M.partial end,
     RequestMoreCommoditySearchResults = function(id) M.more = id; return false end,

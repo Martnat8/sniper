@@ -1187,17 +1187,32 @@ do
     eq(nextMatch:IsVisible(), false)
 
     input:SetFocus(); input:SetText("Mageweave Cloth"); wait(0.36)
-    C_AuctionHouse.SendBrowseQuery({ searchString = "stock search" })
+    local priorQuery = client.browseQueries[#client.browseQueries]
+    C_AuctionHouse.SendBrowseQuery({ searchString = "stock search", filters = {}, sorts = priorQuery.sorts })
     event("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
     eq(firstMatch:IsVisible(), false)
+    eq(find("Texture", "Item search was interrupted. Press Enter to retry."):IsVisible(), true)
     input:SetText("Mageweave"); wait(0.36)
     client.browse = { result(exact) }; client.missingKey = exact
-    event("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    event("AUCTION_HOUSE_BROWSE_RESULTS_ADDED", client.browse)
     eq(firstMatch:IsVisible(), false)
+    eq(find("Texture", "Loading item names…"):IsVisible(), true)
     client.missingKey = nil; event("ITEM_KEY_ITEM_INFO_RECEIVED", exact)
     eq(firstMatch:IsVisible(), true)
     firstMatch:Click(); eq(oldRows[3].id, exact)
     eq(firstMatch:IsVisible(), false)
+
+    input:SetFocus(); input:SetText("NoSuchItem"); wait(0.36)
+    client.browse = {}; event("AUCTION_HOUSE_BROWSE_RESULTS_UPDATED")
+    eq(find("Texture", "No matching auctions."):IsVisible(), true)
+    client.browseError = "Unavailable"
+    input:SetText("Mage"); wait(0.36)
+    eq(find("Texture", "Item search failed. Press Enter to retry."):IsVisible(), true)
+    client.browseError = nil
+    input:fire("OnEnterPressed"); wait(0)
+    eq(client.browseQueries[#client.browseQueries].searchString, "Mage")
+    wait(5.01)
+    eq(find("Texture", "Item search timed out. Press Enter to retry."):IsVisible(), true)
 
     local browseCount, scanCount = #client.browseQueries, #client.sent
     auto:Click(); wait(1.21); eq(#client.sent, scanCount + 1)
